@@ -1,0 +1,163 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.Extensions.Options;
+
+namespace manna_backend.Services;
+
+/// <summary>
+/// Sends invitation email through the Mailjet v3.1 Send API. Every request authenticates with
+/// the API key and secret key, and the sender must be a verified Mailjet sender address.
+/// </summary>
+public sealed class MailjetEmailService : IEmailService
+{
+    public const string HttpClientName = "Mailjet";
+    private const string SendEndpoint = "v3.1/send";
+
+    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly EmailSettings _settings;
+    private readonly ILogger<MailjetEmailService> _logger;
+
+    public MailjetEmailService(
+        IHttpClientFactory httpClientFactory,
+        IOptions<EmailSettings> settings,
+        ILogger<MailjetEmailService> logger)
+    {
+        _httpClientFactory = httpClientFactory;
+        _settings = settings.Value;
+        _logger = logger;
+    }
+
+    public async Task<EmailDeliveryResult> SendInvitationAsync(
+        InvitationEmailMessage message,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = BuildRequest(message);
+
+        try
+        {
+            var client = _httpClientFactory.CreateClient(HttpClientName);
+            using var response = await client.SendAsync(request, cancellationToken);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogError(
+                    "Mailjet rejected the invitation email to {Email} with HTTP {Status}: {Body}",
+                    message.ToEmail,
+                    (int)response.StatusCode,
+                    body);
+
+                return new EmailDeliveryResult(
+                    false,
+                    $"Mailjet rejected the message (HTTP {(int)response.StatusCode}). Check the API credentials and the verified sender address.");
+            }
+
+            if (!TryReadMessageId(body, out var messageId))
+            {
+                _logger.LogWarning(
+                    "Mailjet returned an unexpected response for {Email}: {Body}",
+                    message.ToEmail,
+                    body);
+            }
+
+            _logger.LogInformation(
+                "Mailjet accepted the invitation email for {Email} (message id {MessageId}).",
+                message.ToEmail,
+                messageId);
+
+            return new EmailDeliveryResult(
+                true,
+                messageId is null
+                    ? $"Invitation email sent to {message.ToEmail}."
+                    : $"Invitation email sent to {message.ToEmail} (Mailjet message {messageId}).");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogError(exception, "Mailjet request failed for {Email}.", message.ToEmail);
+            return new EmailDeliveryResult(
+                false,
+                "The email provider could not be reached. Try again later.");
+        }
+    }
+
+    private HttpRequestMessage BuildRequest(InvitationEmailMessage message)
+    {
+        var credentials = Convert.ToBase64String(
+            Encoding.UTF8.GetBytes($"{_settings.Mailjet.ApiKey}:{_settings.Mailjet.SecretKey}"));
+
+        var request = new HttpRequestMessage(HttpMethod.Post, SendEndpoint)
+        {
+            Content = JsonContent.Create(new MailjetSendRequest(
+            [
+                new MailjetMessage(
+                    new MailjetContact(_settings.FromEmail!, _settings.FromName),
+                    [new MailjetContact(message.ToEmail, message.ToEmail)],
+                    InvitationEmailContent.Subject(message),
+                    InvitationEmailContent.Text(message),
+                    InvitationEmailContent.Html(message))
+            ]))
+        };
+
+        request.Headers.Authorization = new AuthenticationHeaderValue("Basic", credentials);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        return request;
+    }
+
+    private static bool TryReadMessageId(string body, out long? messageId)
+    {
+        messageId = null;
+
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            if (!document.RootElement.TryGetProperty("Messages", out var messages) ||
+                messages.ValueKind != JsonValueKind.Array ||
+                messages.GetArrayLength() == 0)
+            {
+                return false;
+            }
+
+            var first = messages[0];
+            if (!first.TryGetProperty("To", out var recipients) ||
+                recipients.ValueKind != JsonValueKind.Array ||
+                recipients.GetArrayLength() == 0)
+            {
+                return false;
+            }
+
+            if (recipients[0].TryGetProperty("MessageID", out var id) && id.TryGetInt64(out var parsed))
+            {
+                messageId = parsed;
+                return true;
+            }
+        }
+        catch (JsonException)
+        {
+            // The caller logs the raw body when the response cannot be read.
+        }
+
+        return false;
+    }
+
+    private sealed record MailjetSendRequest(
+        [property: JsonPropertyName("Messages")] IReadOnlyList<MailjetMessage> Messages);
+
+    private sealed record MailjetMessage(
+        [property: JsonPropertyName("From")] MailjetContact From,
+        [property: JsonPropertyName("To")] IReadOnlyList<MailjetContact> To,
+        [property: JsonPropertyName("Subject")] string Subject,
+        [property: JsonPropertyName("TextPart")] string TextPart,
+        [property: JsonPropertyName("HTMLPart")] string HtmlPart);
+
+    private sealed record MailjetContact(
+        [property: JsonPropertyName("Email")] string Email,
+        [property: JsonPropertyName("Name")] string Name);
+}

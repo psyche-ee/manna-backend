@@ -52,6 +52,40 @@ public class AuthService : IAuthService
         return new AuthResponse(token, user.Id, user.Email, user.FullName);
     }
 
+    public async Task<AuthResponse?> LoginWithGoogleAsync(string email, string? fullName)
+    {
+        if (string.IsNullOrWhiteSpace(email)) return null;
+
+        var normalizedEmail = email.Trim().ToLowerInvariant();
+        if (normalizedEmail.Length > 320) return null;
+
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == normalizedEmail);
+        if (user == null)
+        {
+            // External accounts never receive a password, so password login cannot be used for them.
+            user = new User
+            {
+                Email = normalizedEmail,
+                FullName = BuildFullName(normalizedEmail, fullName)
+            };
+
+            _db.Users.Add(user);
+            await _db.SaveChangesAsync();
+        }
+
+        var token = GenerateToken(user);
+        return new AuthResponse(token, user.Id, user.Email, user.FullName);
+    }
+
+    private static string BuildFullName(string email, string? fullName)
+    {
+        var name = string.IsNullOrWhiteSpace(fullName)
+            ? email.Split('@', 2)[0]
+            : fullName.Trim();
+
+        return name.Length > 200 ? name[..200] : name;
+    }
+
     private string GenerateToken(User user)
     {
         var key = _config["Jwt:Key"] ?? Environment.GetEnvironmentVariable("Jwt__Key") ?? throw new InvalidOperationException("JWT Key not configured");

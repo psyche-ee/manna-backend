@@ -7,6 +7,10 @@ public class User
     public string PasswordHash { get; set; } = string.Empty;
     public string FullName { get; set; } = string.Empty;
     public bool IsActive { get; set; } = true;
+    public DateTime? ActivatedAt { get; set; }
+    public string? ActivationTokenHash { get; set; }
+    public DateTime? ActivationTokenExpiresAt { get; set; }
+    public DateTime? ActivationSentAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 

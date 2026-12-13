@@ -126,8 +126,9 @@ var emailProviderRequested =
 if (emailProviderRequested && !emailSettings.UsesMailjet)
 {
     app.Logger.LogWarning(
-        "The email provider is not fully configured. Invitation emails will be written to the development outbox. " +
-        "Set Email:Mailjet:ApiKey, Email:Mailjet:SecretKey, and Email:FromEmail to send real email.");
+        "The email provider is not fully configured. Activation and invitation emails will be written to " +
+        "the development outbox. Set Email:Mailjet:ApiKey, Email:Mailjet:SecretKey, and Email:FromEmail " +
+        "to send real email.");
 }
 
 if (app.Environment.IsDevelopment())

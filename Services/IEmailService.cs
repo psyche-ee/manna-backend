@@ -18,6 +18,20 @@ public record AccountActivationEmailMessage(
     DateTime ExpiresAt
 );
 
+public record PasswordResetEmailMessage(
+    string ToEmail,
+    string FullName,
+    string ResetLink,
+    DateTime ExpiresAt
+);
+
+public record PasswordChangedEmailMessage(
+    string ToEmail,
+    string FullName,
+    DateTime ChangedAt,
+    string AccountSecurityUrl
+);
+
 public record EmailDeliveryResult(bool Sent, string Message);
 
 public interface IEmailService
@@ -28,5 +42,13 @@ public interface IEmailService
 
     Task<EmailDeliveryResult> SendAccountActivationAsync(
         AccountActivationEmailMessage message,
+        CancellationToken cancellationToken = default);
+
+    Task<EmailDeliveryResult> SendPasswordResetAsync(
+        PasswordResetEmailMessage message,
+        CancellationToken cancellationToken = default);
+
+    Task<EmailDeliveryResult> SendPasswordChangedAsync(
+        PasswordChangedEmailMessage message,
         CancellationToken cancellationToken = default);
 }

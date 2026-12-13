@@ -11,6 +11,10 @@ public class User
     public string? ActivationTokenHash { get; set; }
     public DateTime? ActivationTokenExpiresAt { get; set; }
     public DateTime? ActivationSentAt { get; set; }
+    public string? PasswordResetTokenHash { get; set; }
+    public DateTime? PasswordResetTokenExpiresAt { get; set; }
+    public DateTime? PasswordResetSentAt { get; set; }
+    public DateTime? PasswordChangedAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 

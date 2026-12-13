@@ -114,6 +114,79 @@ public class AuthController : ControllerBase
     }
 
     /// <summary>
+    /// Sends a single-use password reset link to the account's email address. The response is
+    /// intentionally generic so it cannot be used to discover registered addresses.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("forgot-password")]
+    public async Task<ActionResult<MessageResponse>> ForgotPassword([FromBody] ForgotPasswordRequest request)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.Email))
+            return BadRequest(new { message = "Email address is required." });
+
+        await _authService.RequestPasswordResetAsync(request.Email);
+
+        return Ok(new MessageResponse(
+            "If that email belongs to an account, a password reset email is on its way."));
+    }
+
+    /// <summary>
+    /// Consumes the single-use token from the reset email and replaces the account password.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("reset-password")]
+    public async Task<ActionResult<MessageResponse>> ResetPassword([FromBody] ResetPasswordRequest request)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.Token))
+            return BadRequest(new { message = "Password reset token is required." });
+
+        var result = await _authService.ResetPasswordAsync(request.Token, request.NewPassword);
+        if (result.Outcome != PasswordResetOutcome.Success)
+        {
+            return BadRequest(new
+            {
+                message = "This password reset link is invalid or has expired. Request a new reset email."
+            });
+        }
+
+        return Ok(new MessageResponse("Your password has been reset. Sign in with your new password."));
+    }
+
+    /// <summary>
+    /// Changes the signed-in user's password. Accounts created through Google have no password yet,
+    /// so they can set one by leaving the current password empty.
+    /// </summary>
+    [Authorize]
+    [HttpPost("change-password")]
+    public async Task<ActionResult<PasswordChangeResponse>> ChangePassword([FromBody] ChangePasswordRequest request)
+    {
+        if (request is null)
+            return BadRequest(new { message = "Current and new password are required." });
+
+        var subject = User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? User.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        if (!Guid.TryParse(subject, out var userId))
+            return Unauthorized();
+
+        var result = await _authService.ChangePasswordAsync(userId, request.CurrentPassword, request.NewPassword);
+
+        switch (result.Outcome)
+        {
+            case PasswordChangeOutcome.IncorrectPassword:
+                return BadRequest(new { message = "Current password is incorrect." });
+            case PasswordChangeOutcome.PasswordUnchanged:
+                return BadRequest(new { message = "Choose a password different from your current one." });
+            case PasswordChangeOutcome.UserNotFound:
+                return NotFound();
+        }
+
+        return Ok(new PasswordChangeResponse(
+            "Your password has been updated.",
+            result.Email?.Sent ?? false,
+            result.Email?.Message ?? string.Empty));
+    }
+
+    /// <summary>
     /// Starts the Google authorization-code flow. The browser is redirected to Google and back to
     /// <see cref="GoogleComplete"/>, which issues the application's own JWT.
     /// </summary>
@@ -196,8 +269,9 @@ public class AuthController : ControllerBase
             ?? User.FindFirstValue(JwtRegisteredClaimNames.Email)
             ?? string.Empty;
         var fullName = User.FindFirstValue("fullName") ?? email;
+        var hasPassword = !bool.TryParse(User.FindFirstValue("hasPassword"), out var parsed) || parsed;
 
-        return Ok(new AuthUserResponse(userId, email, fullName));
+        return Ok(new AuthUserResponse(userId, email, fullName, hasPassword));
     }
 
     private RedirectResult RedirectToFrontend(string fragment)

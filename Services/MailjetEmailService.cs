@@ -57,6 +57,32 @@ public sealed class MailjetEmailService : IEmailService
             cancellationToken);
     }
 
+    public Task<EmailDeliveryResult> SendPasswordResetAsync(
+        PasswordResetEmailMessage message,
+        CancellationToken cancellationToken = default)
+    {
+        return SendAsync(
+            message.ToEmail,
+            PasswordResetEmailContent.Subject(),
+            PasswordResetEmailContent.Text(message),
+            PasswordResetEmailContent.Html(message),
+            "password reset",
+            cancellationToken);
+    }
+
+    public Task<EmailDeliveryResult> SendPasswordChangedAsync(
+        PasswordChangedEmailMessage message,
+        CancellationToken cancellationToken = default)
+    {
+        return SendAsync(
+            message.ToEmail,
+            PasswordChangedEmailContent.Subject(),
+            PasswordChangedEmailContent.Text(message),
+            PasswordChangedEmailContent.Html(message),
+            "password changed",
+            cancellationToken);
+    }
+
     private async Task<EmailDeliveryResult> SendAsync(
         string toEmail,
         string subject,

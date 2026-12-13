@@ -70,6 +70,52 @@ public class DevelopmentFileEmailService : IEmailService
             cancellationToken);
     }
 
+    public Task<EmailDeliveryResult> SendPasswordResetAsync(
+        PasswordResetEmailMessage message,
+        CancellationToken cancellationToken = default)
+    {
+        var content = new StringBuilder()
+            .AppendLine("ManNa password reset")
+            .AppendLine("--------------------")
+            .AppendLine($"To: {message.ToEmail}")
+            .AppendLine($"Name: {message.FullName}")
+            .AppendLine($"Expires at (UTC): {message.ExpiresAt:O}")
+            .AppendLine()
+            .AppendLine("Open this link to choose a new password:")
+            .AppendLine(message.ResetLink)
+            .ToString();
+
+        return WriteToOutboxAsync(
+            message.ToEmail,
+            "password-reset",
+            "The password reset email",
+            content,
+            cancellationToken);
+    }
+
+    public Task<EmailDeliveryResult> SendPasswordChangedAsync(
+        PasswordChangedEmailMessage message,
+        CancellationToken cancellationToken = default)
+    {
+        var content = new StringBuilder()
+            .AppendLine("ManNa password changed")
+            .AppendLine("----------------------")
+            .AppendLine($"To: {message.ToEmail}")
+            .AppendLine($"Name: {message.FullName}")
+            .AppendLine($"Changed at (UTC): {message.ChangedAt:O}")
+            .AppendLine()
+            .AppendLine("If you did not make this change, reset your password here:")
+            .AppendLine(message.AccountSecurityUrl)
+            .ToString();
+
+        return WriteToOutboxAsync(
+            message.ToEmail,
+            "password-changed",
+            "The password changed email",
+            content,
+            cancellationToken);
+    }
+
     private async Task<EmailDeliveryResult> WriteToOutboxAsync(
         string toEmail,
         string kind,

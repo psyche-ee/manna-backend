@@ -16,6 +16,10 @@ public class AuthService : IAuthService
 {
     private const int ActivationExpiryHoursDefault = 24;
     private const int ResendCooldownSecondsDefault = 60;
+    private const int PasswordResetExpiryHoursDefault = 1;
+    private const int PasswordResetCooldownSecondsDefault = 60;
+    private const string GenericPasswordResetMessage =
+        "If that email belongs to an account, a password reset email is on its way.";
 
     private readonly AppDbContext _db;
     private readonly IConfiguration _config;
@@ -206,6 +210,117 @@ public class AuthService : IAuthService
         return BuildAuthResponse(user);
     }
 
+    public async Task<PasswordChangeResult> ChangePasswordAsync(
+        Guid userId,
+        string? currentPassword,
+        string newPassword)
+    {
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId);
+        if (user == null)
+            return new PasswordChangeResult(PasswordChangeOutcome.UserNotFound);
+
+        ValidatePassword(newPassword);
+
+        if (!string.IsNullOrEmpty(user.PasswordHash))
+        {
+            if (string.IsNullOrEmpty(currentPassword) || !VerifyPassword(currentPassword, user.PasswordHash))
+                return new PasswordChangeResult(PasswordChangeOutcome.IncorrectPassword);
+
+            if (VerifyPassword(newPassword, user.PasswordHash))
+                return new PasswordChangeResult(PasswordChangeOutcome.PasswordUnchanged);
+        }
+
+        var now = DateTime.UtcNow;
+        user.PasswordHash = HashPassword(newPassword);
+        user.PasswordChangedAt = now;
+        ClearPasswordReset(user);
+        user.UpdatedAt = now;
+
+        await _db.SaveChangesAsync();
+
+        var delivery = await DeliverPasswordChangedAsync(user, now);
+        return new PasswordChangeResult(PasswordChangeOutcome.Success, delivery);
+    }
+
+    public async Task<EmailDeliveryResult> RequestPasswordResetAsync(string email)
+    {
+        var normalizedEmail = NormalizeEmail(email);
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == normalizedEmail);
+
+        // Unknown, inactive, and external-only accounts get the same response but no email.
+        if (user == null || !user.IsActive || string.IsNullOrEmpty(user.PasswordHash))
+            return new EmailDeliveryResult(true, GenericPasswordResetMessage);
+
+        var now = DateTime.UtcNow;
+        var cooldownSeconds = int.TryParse(
+            _config["PasswordReset:ResendCooldownSeconds"],
+            out var configuredCooldown) && configuredCooldown >= 0
+            ? configuredCooldown
+            : PasswordResetCooldownSecondsDefault;
+
+        if (user.PasswordResetSentAt is not null &&
+            user.PasswordResetSentAt > now.AddSeconds(-cooldownSeconds))
+        {
+            return new EmailDeliveryResult(
+                true,
+                "A password reset email was sent recently. Check your inbox before trying again.");
+        }
+
+        var expiresHours = int.TryParse(
+            _config["PasswordReset:ExpiresHours"],
+            out var configuredHours) && configuredHours > 0
+            ? configuredHours
+            : PasswordResetExpiryHoursDefault;
+
+        var rawToken = SecureToken.Create();
+        user.PasswordResetTokenHash = SecureToken.Hash(rawToken);
+        user.PasswordResetTokenExpiresAt = now.AddHours(expiresHours);
+        user.PasswordResetSentAt = now;
+        user.UpdatedAt = now;
+
+        await _db.SaveChangesAsync();
+
+        return await DeliverPasswordResetAsync(user, rawToken);
+    }
+
+    public async Task<PasswordResetResult> ResetPasswordAsync(string token, string newPassword)
+    {
+        var normalizedToken = (token ?? string.Empty).Trim();
+        if (normalizedToken.Length == 0)
+            return new PasswordResetResult(PasswordResetOutcome.InvalidToken);
+
+        var hash = SecureToken.Hash(normalizedToken);
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.PasswordResetTokenHash == hash);
+        if (user == null)
+            return new PasswordResetResult(PasswordResetOutcome.InvalidToken);
+
+        var now = DateTime.UtcNow;
+
+        if (!user.IsActive || user.PasswordResetTokenExpiresAt is null || user.PasswordResetTokenExpiresAt <= now)
+        {
+            // Expired links cannot be reused; requesting a new reset email issues a fresh token.
+            ClearPasswordReset(user);
+            user.UpdatedAt = now;
+            await _db.SaveChangesAsync();
+            return new PasswordResetResult(PasswordResetOutcome.InvalidToken);
+        }
+
+        ValidatePassword(newPassword);
+
+        if (!string.IsNullOrEmpty(user.PasswordHash) && VerifyPassword(newPassword, user.PasswordHash))
+            throw new ValidationFailedException("Choose a password different from your current one.");
+
+        user.PasswordHash = HashPassword(newPassword);
+        user.PasswordChangedAt = now;
+        ClearPasswordReset(user);
+        user.UpdatedAt = now;
+
+        await _db.SaveChangesAsync();
+
+        var delivery = await DeliverPasswordChangedAsync(user, now);
+        return new PasswordResetResult(PasswordResetOutcome.Success, delivery);
+    }
+
     private async Task<EmailDeliveryResult> DeliverActivationAsync(
         User user,
         string rawToken,
@@ -247,8 +362,59 @@ public class AuthService : IAuthService
         return (rawToken, SecureToken.Hash(rawToken), now.AddHours(expiresHours));
     }
 
+    private async Task<EmailDeliveryResult> DeliverPasswordResetAsync(User user, string rawToken)
+    {
+        var frontendBaseUrl = (_config["App:FrontendBaseUrl"] ?? "http://localhost:5173").TrimEnd('/');
+        var resetLink = $"{frontendBaseUrl}/reset-password?token={Uri.EscapeDataString(rawToken)}";
+
+        try
+        {
+            return await _emailService.SendPasswordResetAsync(new PasswordResetEmailMessage(
+                user.Email,
+                user.FullName,
+                resetLink,
+                user.PasswordResetTokenExpiresAt ?? DateTime.UtcNow.AddHours(PasswordResetExpiryHoursDefault)));
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "Failed to deliver the password reset email for user {UserId}", user.Id);
+            return new EmailDeliveryResult(
+                false,
+                "The password reset email could not be sent. Try again later.");
+        }
+    }
+
+    private async Task<EmailDeliveryResult> DeliverPasswordChangedAsync(User user, DateTime changedAt)
+    {
+        var frontendBaseUrl = (_config["App:FrontendBaseUrl"] ?? "http://localhost:5173").TrimEnd('/');
+        var securityUrl = $"{frontendBaseUrl}/forgot-password";
+
+        try
+        {
+            return await _emailService.SendPasswordChangedAsync(new PasswordChangedEmailMessage(
+                user.Email,
+                user.FullName,
+                changedAt,
+                securityUrl));
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "Failed to deliver the password changed email for user {UserId}", user.Id);
+            return new EmailDeliveryResult(
+                false,
+                "Your password was changed, but the confirmation email could not be sent.");
+        }
+    }
+
+    private static void ClearPasswordReset(User user)
+    {
+        user.PasswordResetTokenHash = null;
+        user.PasswordResetTokenExpiresAt = null;
+        user.PasswordResetSentAt = null;
+    }
+
     private AuthResponse BuildAuthResponse(User user) =>
-        new(GenerateToken(user), user.Id, user.Email, user.FullName);
+        new(GenerateToken(user), user.Id, user.Email, user.FullName, !string.IsNullOrEmpty(user.PasswordHash));
 
     private static string NormalizeEmail(string? email)
     {
@@ -309,7 +475,8 @@ public class AuthService : IAuthService
         {
             new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new Claim(JwtRegisteredClaimNames.Email, user.Email),
-            new Claim("fullName", user.FullName)
+            new Claim("fullName", user.FullName),
+            new Claim("hasPassword", (!string.IsNullOrEmpty(user.PasswordHash)).ToString().ToLowerInvariant())
         };
 
         var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key));

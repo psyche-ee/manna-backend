@@ -31,6 +31,8 @@ public class AppDbContext : DbContext
             entity.Property(u => u.FullName).IsRequired().HasMaxLength(200);
             entity.Property(u => u.ActivationTokenHash).HasMaxLength(128);
             entity.HasIndex(u => u.ActivationTokenHash).IsUnique();
+            entity.Property(u => u.PasswordResetTokenHash).HasMaxLength(128);
+            entity.HasIndex(u => u.PasswordResetTokenHash).IsUnique();
         });
 
         modelBuilder.Entity<Project>(entity =>

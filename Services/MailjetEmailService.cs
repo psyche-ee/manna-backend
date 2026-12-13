@@ -9,7 +9,7 @@ using Microsoft.Extensions.Options;
 namespace manna_backend.Services;
 
 /// <summary>
-/// Sends invitation email through the Mailjet v3.1 Send API. Every request authenticates with
+/// Sends transactional email through the Mailjet v3.1 Send API. Every request authenticates with
 /// the API key and secret key, and the sender must be a verified Mailjet sender address.
 /// </summary>
 public sealed class MailjetEmailService : IEmailService
@@ -31,11 +31,41 @@ public sealed class MailjetEmailService : IEmailService
         _logger = logger;
     }
 
-    public async Task<EmailDeliveryResult> SendInvitationAsync(
+    public Task<EmailDeliveryResult> SendInvitationAsync(
         InvitationEmailMessage message,
         CancellationToken cancellationToken = default)
     {
-        using var request = BuildRequest(message);
+        return SendAsync(
+            message.ToEmail,
+            InvitationEmailContent.Subject(message),
+            InvitationEmailContent.Text(message),
+            InvitationEmailContent.Html(message),
+            "invitation",
+            cancellationToken);
+    }
+
+    public Task<EmailDeliveryResult> SendAccountActivationAsync(
+        AccountActivationEmailMessage message,
+        CancellationToken cancellationToken = default)
+    {
+        return SendAsync(
+            message.ToEmail,
+            AccountActivationEmailContent.Subject(),
+            AccountActivationEmailContent.Text(message),
+            AccountActivationEmailContent.Html(message),
+            "activation",
+            cancellationToken);
+    }
+
+    private async Task<EmailDeliveryResult> SendAsync(
+        string toEmail,
+        string subject,
+        string textPart,
+        string htmlPart,
+        string kind,
+        CancellationToken cancellationToken)
+    {
+        using var request = BuildRequest(toEmail, subject, textPart, htmlPart);
 
         try
         {
@@ -46,8 +76,9 @@ public sealed class MailjetEmailService : IEmailService
             if (!response.IsSuccessStatusCode)
             {
                 _logger.LogError(
-                    "Mailjet rejected the invitation email to {Email} with HTTP {Status}: {Body}",
-                    message.ToEmail,
+                    "Mailjet rejected the {Kind} email to {Email} with HTTP {Status}: {Body}",
+                    kind,
+                    toEmail,
                     (int)response.StatusCode,
                     body);
 
@@ -59,21 +90,21 @@ public sealed class MailjetEmailService : IEmailService
             if (!TryReadMessageId(body, out var messageId))
             {
                 _logger.LogWarning(
-                    "Mailjet returned an unexpected response for {Email}: {Body}",
-                    message.ToEmail,
+                    "Mailjet returned an unexpected response for the {Kind} email to {Email}: {Body}",
+                    kind,
+                    toEmail,
                     body);
             }
 
             _logger.LogInformation(
-                "Mailjet accepted the invitation email for {Email} (message id {MessageId}).",
-                message.ToEmail,
+                "Mailjet accepted the {Kind} email for {Email} (message id {MessageId}).",
+                kind,
+                toEmail,
                 messageId);
 
             return new EmailDeliveryResult(
                 true,
-                messageId is null
-                    ? $"Invitation email sent to {message.ToEmail}."
-                    : $"Invitation email sent to {message.ToEmail} (Mailjet message {messageId}).");
+                BuildDeliveryMessage(kind, toEmail, messageId));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -81,14 +112,18 @@ public sealed class MailjetEmailService : IEmailService
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
-            _logger.LogError(exception, "Mailjet request failed for {Email}.", message.ToEmail);
+            _logger.LogError(exception, "Mailjet request failed for the {Kind} email to {Email}.", kind, toEmail);
             return new EmailDeliveryResult(
                 false,
                 "The email provider could not be reached. Try again later.");
         }
     }
 
-    private HttpRequestMessage BuildRequest(InvitationEmailMessage message)
+    private HttpRequestMessage BuildRequest(
+        string toEmail,
+        string subject,
+        string textPart,
+        string htmlPart)
     {
         var credentials = Convert.ToBase64String(
             Encoding.UTF8.GetBytes($"{_settings.Mailjet.ApiKey}:{_settings.Mailjet.SecretKey}"));
@@ -99,16 +134,27 @@ public sealed class MailjetEmailService : IEmailService
             [
                 new MailjetMessage(
                     new MailjetContact(_settings.FromEmail!, _settings.FromName),
-                    [new MailjetContact(message.ToEmail, message.ToEmail)],
-                    InvitationEmailContent.Subject(message),
-                    InvitationEmailContent.Text(message),
-                    InvitationEmailContent.Html(message))
+                    [new MailjetContact(toEmail, toEmail)],
+                    subject,
+                    textPart,
+                    htmlPart)
             ]))
         };
 
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", credentials);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         return request;
+    }
+
+    private static string BuildDeliveryMessage(string kind, string toEmail, long? messageId)
+    {
+        var label = kind.Length > 0
+            ? char.ToUpperInvariant(kind[0]) + kind[1..]
+            : "Email";
+
+        return messageId is null
+            ? $"{label} email sent to {toEmail}."
+            : $"{label} email sent to {toEmail} (Mailjet message {messageId}).";
     }
 
     private static bool TryReadMessageId(string body, out long? messageId)

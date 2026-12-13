@@ -1,10 +1,12 @@
 using System.IdentityModel.Tokens.Jwt;
+using System.Net.Mail;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using manna_backend.Data;
 using manna_backend.DTOs;
 using manna_backend.Entities;
+using manna_backend.Exceptions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
@@ -12,44 +14,155 @@ namespace manna_backend.Services;
 
 public class AuthService : IAuthService
 {
+    private const int ActivationExpiryHoursDefault = 24;
+    private const int ResendCooldownSecondsDefault = 60;
+
     private readonly AppDbContext _db;
     private readonly IConfiguration _config;
+    private readonly IEmailService _emailService;
+    private readonly ILogger<AuthService> _logger;
 
-    public AuthService(AppDbContext db, IConfiguration config)
+    public AuthService(
+        AppDbContext db,
+        IConfiguration config,
+        IEmailService emailService,
+        ILogger<AuthService> logger)
     {
         _db = db;
         _config = config;
+        _emailService = emailService;
+        _logger = logger;
     }
 
-    public async Task<AuthResponse?> RegisterAsync(RegisterRequest request)
+    public async Task<RegisterResponse?> RegisterAsync(RegisterRequest request)
     {
-        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
-        if (await _db.Users.AnyAsync(u => u.Email == normalizedEmail))
+        var email = NormalizeEmail(request.Email);
+        var fullName = NormalizeFullName(request.FullName);
+        ValidatePassword(request.Password);
+
+        if (await _db.Users.AnyAsync(u => u.Email == email))
             return null;
+
+        var now = DateTime.UtcNow;
+        var activation = CreateActivation(now);
 
         var user = new User
         {
-            Email = normalizedEmail,
-            FullName = request.FullName.Trim(),
-            PasswordHash = HashPassword(request.Password)
+            Email = email,
+            FullName = fullName,
+            PasswordHash = HashPassword(request.Password),
+            IsActive = false,
+            ActivatedAt = null,
+            ActivationTokenHash = activation.Hash,
+            ActivationTokenExpiresAt = activation.ExpiresAt,
+            ActivationSentAt = now,
+            CreatedAt = now,
+            UpdatedAt = now
         };
 
         _db.Users.Add(user);
         await _db.SaveChangesAsync();
 
-        var token = GenerateToken(user);
-        return new AuthResponse(token, user.Id, user.Email, user.FullName);
+        var delivery = await DeliverActivationAsync(
+            user,
+            activation.RawToken,
+            request.ReturnUrl);
+
+        return new RegisterResponse(user.Email, delivery.Sent, delivery.Message);
     }
 
-    public async Task<AuthResponse?> LoginAsync(LoginRequest request)
+    public async Task<LoginResult> LoginAsync(LoginRequest request)
     {
-        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+        if (request is null)
+            return new LoginResult(LoginOutcome.InvalidCredentials, null);
+
+        var normalizedEmail = (request.Email ?? string.Empty).Trim().ToLowerInvariant();
+        if (normalizedEmail.Length == 0 || string.IsNullOrEmpty(request.Password))
+            return new LoginResult(LoginOutcome.InvalidCredentials, null);
+
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == normalizedEmail);
-        if (user == null || !VerifyPassword(request.Password, user.PasswordHash))
+        if (user == null || string.IsNullOrEmpty(user.PasswordHash) || !VerifyPassword(request.Password, user.PasswordHash))
+            return new LoginResult(LoginOutcome.InvalidCredentials, null);
+
+        if (!user.IsActive)
+            return new LoginResult(LoginOutcome.AccountNotActivated, null);
+
+        return new LoginResult(LoginOutcome.Success, BuildAuthResponse(user));
+    }
+
+    public async Task<AuthResponse?> ActivateAsync(string token)
+    {
+        var normalizedToken = (token ?? string.Empty).Trim();
+        if (normalizedToken.Length == 0)
             return null;
 
-        var token = GenerateToken(user);
-        return new AuthResponse(token, user.Id, user.Email, user.FullName);
+        var hash = SecureToken.Hash(normalizedToken);
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.ActivationTokenHash == hash);
+        if (user == null)
+            return null;
+
+        var now = DateTime.UtcNow;
+
+        if (user.IsActive)
+            return null;
+
+        if (user.ActivationTokenExpiresAt is null || user.ActivationTokenExpiresAt <= now)
+        {
+            // Expired links cannot be reused; a new token is created by the resend endpoint.
+            user.ActivationTokenHash = null;
+            user.ActivationTokenExpiresAt = null;
+            user.UpdatedAt = now;
+            await _db.SaveChangesAsync();
+            return null;
+        }
+
+        user.IsActive = true;
+        user.ActivatedAt = now;
+        user.ActivationTokenHash = null;
+        user.ActivationTokenExpiresAt = null;
+        user.ActivationSentAt = null;
+        user.UpdatedAt = now;
+
+        await _db.SaveChangesAsync();
+
+        return BuildAuthResponse(user);
+    }
+
+    public async Task<EmailDeliveryResult> ResendActivationAsync(string email, string? returnUrl)
+    {
+        var normalizedEmail = NormalizeEmail(email);
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == normalizedEmail);
+
+        if (user == null || user.IsActive)
+        {
+            // Do not reveal whether an account exists or is already active.
+            return new EmailDeliveryResult(true, "No activation email was sent.");
+        }
+
+        var now = DateTime.UtcNow;
+        var cooldownSeconds = int.TryParse(
+            _config["AccountActivation:ResendCooldownSeconds"],
+            out var configuredCooldown) && configuredCooldown >= 0
+            ? configuredCooldown
+            : ResendCooldownSecondsDefault;
+
+        if (user.ActivationSentAt is not null &&
+            user.ActivationSentAt > now.AddSeconds(-cooldownSeconds))
+        {
+            return new EmailDeliveryResult(
+                true,
+                "An activation email was sent recently. Check your inbox before trying again.");
+        }
+
+        var activation = CreateActivation(now);
+        user.ActivationTokenHash = activation.Hash;
+        user.ActivationTokenExpiresAt = activation.ExpiresAt;
+        user.ActivationSentAt = now;
+        user.UpdatedAt = now;
+
+        await _db.SaveChangesAsync();
+
+        return await DeliverActivationAsync(user, activation.RawToken, returnUrl);
     }
 
     public async Task<AuthResponse?> LoginWithGoogleAsync(string email, string? fullName)
@@ -63,18 +176,117 @@ public class AuthService : IAuthService
         if (user == null)
         {
             // External accounts never receive a password, so password login cannot be used for them.
+            var now = DateTime.UtcNow;
             user = new User
             {
                 Email = normalizedEmail,
-                FullName = BuildFullName(normalizedEmail, fullName)
+                FullName = BuildFullName(normalizedEmail, fullName),
+                IsActive = true,
+                ActivatedAt = now,
+                CreatedAt = now,
+                UpdatedAt = now
             };
 
             _db.Users.Add(user);
             await _db.SaveChangesAsync();
         }
+        else if (!user.IsActive)
+        {
+            // Google has verified this email address, so a pending local registration can be completed.
+            var now = DateTime.UtcNow;
+            user.IsActive = true;
+            user.ActivatedAt = now;
+            user.ActivationTokenHash = null;
+            user.ActivationTokenExpiresAt = null;
+            user.ActivationSentAt = null;
+            user.UpdatedAt = now;
+            await _db.SaveChangesAsync();
+        }
 
-        var token = GenerateToken(user);
-        return new AuthResponse(token, user.Id, user.Email, user.FullName);
+        return BuildAuthResponse(user);
+    }
+
+    private async Task<EmailDeliveryResult> DeliverActivationAsync(
+        User user,
+        string rawToken,
+        string? returnUrl)
+    {
+        var frontendBaseUrl = (_config["App:FrontendBaseUrl"] ?? "http://localhost:5173").TrimEnd('/');
+        var normalizedReturnUrl = AuthRedirects.NormalizeReturnUrl(returnUrl);
+        var activationLink = $"{frontendBaseUrl}/activate?token={Uri.EscapeDataString(rawToken)}";
+
+        if (!string.Equals(normalizedReturnUrl, "/dashboard", StringComparison.Ordinal))
+            activationLink += $"&returnUrl={Uri.EscapeDataString(normalizedReturnUrl)}";
+
+        try
+        {
+            return await _emailService.SendAccountActivationAsync(new AccountActivationEmailMessage(
+                user.Email,
+                user.FullName,
+                activationLink,
+                user.ActivationTokenExpiresAt ?? DateTime.UtcNow.AddHours(ActivationExpiryHoursDefault)));
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "Failed to deliver the account activation email for user {UserId}", user.Id);
+            return new EmailDeliveryResult(
+                false,
+                "Your account was created, but the activation email could not be sent. Try resending it from the sign-in page.");
+        }
+    }
+
+    private (string RawToken, string Hash, DateTime ExpiresAt) CreateActivation(DateTime now)
+    {
+        var rawToken = SecureToken.Create();
+        var expiresHours = int.TryParse(
+            _config["AccountActivation:ExpiresHours"],
+            out var configuredHours) && configuredHours > 0
+            ? configuredHours
+            : ActivationExpiryHoursDefault;
+
+        return (rawToken, SecureToken.Hash(rawToken), now.AddHours(expiresHours));
+    }
+
+    private AuthResponse BuildAuthResponse(User user) =>
+        new(GenerateToken(user), user.Id, user.Email, user.FullName);
+
+    private static string NormalizeEmail(string? email)
+    {
+        var trimmed = (email ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+            throw new ValidationFailedException("Email address is required.");
+        if (trimmed.Length > 320)
+            throw new ValidationFailedException("Email address is too long.");
+
+        try
+        {
+            var address = new MailAddress(trimmed);
+            if (!string.Equals(address.Address, trimmed, StringComparison.OrdinalIgnoreCase))
+                throw new ValidationFailedException("Enter a valid email address.");
+            return address.Address.ToLowerInvariant();
+        }
+        catch (FormatException)
+        {
+            throw new ValidationFailedException("Enter a valid email address.");
+        }
+    }
+
+    private static string NormalizeFullName(string? fullName)
+    {
+        var trimmed = (fullName ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+            throw new ValidationFailedException("Full name is required.");
+        if (trimmed.Length > 200)
+            throw new ValidationFailedException("Full name must be 200 characters or fewer.");
+        return trimmed;
+    }
+
+    private static void ValidatePassword(string? password)
+    {
+        if (string.IsNullOrWhiteSpace(password) || password.Length < 6)
+            throw new ValidationFailedException("Password must be at least 6 characters.");
+        if (password.Length > 128)
+            throw new ValidationFailedException("Password must be 128 characters or fewer.");
     }
 
     private static string BuildFullName(string email, string? fullName)

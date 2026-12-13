@@ -11,9 +11,22 @@ public record InvitationEmailMessage(
     DateTime ExpiresAt
 );
 
+public record AccountActivationEmailMessage(
+    string ToEmail,
+    string FullName,
+    string ActivationLink,
+    DateTime ExpiresAt
+);
+
 public record EmailDeliveryResult(bool Sent, string Message);
 
 public interface IEmailService
 {
-    Task<EmailDeliveryResult> SendInvitationAsync(InvitationEmailMessage message, CancellationToken cancellationToken = default);
+    Task<EmailDeliveryResult> SendInvitationAsync(
+        InvitationEmailMessage message,
+        CancellationToken cancellationToken = default);
+
+    Task<EmailDeliveryResult> SendAccountActivationAsync(
+        AccountActivationEmailMessage message,
+        CancellationToken cancellationToken = default);
 }

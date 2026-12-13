@@ -33,10 +33,11 @@ public class AuthController : ControllerBase
 
     [AllowAnonymous]
     [HttpPost("register")]
-    public async Task<ActionResult<AuthResponse>> Register([FromBody] RegisterRequest request)
+    public async Task<ActionResult<RegisterResponse>> Register([FromBody] RegisterRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password) || string.IsNullOrWhiteSpace(request.FullName))
+        if (request is null)
             return BadRequest("Email, password, and full name are required.");
+
         var result = await _authService.RegisterAsync(request);
         if (result == null) return Conflict("Email already registered.");
         return Ok(result);
@@ -46,9 +47,63 @@ public class AuthController : ControllerBase
     [HttpPost("login")]
     public async Task<ActionResult<AuthResponse>> Login([FromBody] LoginRequest request)
     {
+        if (request is null) return Unauthorized("Invalid credentials.");
+
         var result = await _authService.LoginAsync(request);
-        if (result == null) return Unauthorized("Invalid credentials.");
+
+        if (result.Outcome == LoginOutcome.AccountNotActivated)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new
+                {
+                    message = "Activate your email address before signing in. Check your inbox or resend the activation email."
+                });
+        }
+
+        if (result.Outcome != LoginOutcome.Success || result.Session is null)
+            return Unauthorized("Invalid credentials.");
+
+        return Ok(result.Session);
+    }
+
+    /// <summary>
+    /// Consumes a single-use activation token from the registration email and signs the user in.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("activate")]
+    public async Task<ActionResult<AuthResponse>> Activate([FromBody] ActivateAccountRequest request)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.Token))
+            return BadRequest(new { message = "Activation token is required." });
+
+        var result = await _authService.ActivateAsync(request.Token);
+        if (result is null)
+        {
+            return BadRequest(new
+            {
+                message = "This activation link is invalid or has expired. Request a new activation email from the sign-in page."
+            });
+        }
+
         return Ok(result);
+    }
+
+    /// <summary>
+    /// Replaces an inactive account's activation token and sends a new email. The response is
+    /// intentionally generic so it cannot be used to discover registered addresses.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("resend-activation")]
+    public async Task<ActionResult<MessageResponse>> ResendActivation([FromBody] ResendActivationRequest request)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.Email))
+            return BadRequest(new { message = "Email address is required." });
+
+        await _authService.ResendActivationAsync(request.Email, request.ReturnUrl);
+
+        return Ok(new MessageResponse(
+            "If that email belongs to an inactive account, a new activation email is on its way."));
     }
 
     [AllowAnonymous]
@@ -73,7 +128,7 @@ public class AuthController : ControllerBase
         {
             RedirectUri = GoogleAuthSettings.CompletePath
         };
-        properties.Items["returnUrl"] = NormalizeReturnUrl(returnUrl);
+        properties.Items["returnUrl"] = AuthRedirects.NormalizeReturnUrl(returnUrl);
 
         return Challenge(properties, GoogleDefaults.AuthenticationScheme);
     }
@@ -111,7 +166,7 @@ public class AuthController : ControllerBase
             if (auth is null)
                 return RedirectToFrontend("error=Google%20sign-in%20could%20not%20be%20completed.");
 
-            var returnUrl = NormalizeReturnUrl(GetReturnUrl(external.Properties));
+            var returnUrl = AuthRedirects.NormalizeReturnUrl(GetReturnUrl(external.Properties));
             var fragment = $"token={Uri.EscapeDataString(auth.Token)}&returnUrl={Uri.EscapeDataString(returnUrl)}";
 
             return RedirectToFrontend(fragment);
@@ -155,22 +210,5 @@ public class AuthController : ControllerBase
         return properties is not null && properties.Items.TryGetValue("returnUrl", out var returnUrl)
             ? returnUrl
             : null;
-    }
-
-    /// <summary>
-    /// Only allows app-relative paths so the callback cannot be used as an open redirect.
-    /// </summary>
-    private static string NormalizeReturnUrl(string? returnUrl)
-    {
-        if (string.IsNullOrWhiteSpace(returnUrl)) return "/dashboard";
-        if (!returnUrl.StartsWith('/') ||
-            returnUrl.StartsWith("//", StringComparison.Ordinal) ||
-            returnUrl.Contains('\\') ||
-            returnUrl.Contains("://", StringComparison.Ordinal))
-        {
-            return "/dashboard";
-        }
-
-        return returnUrl;
     }
 }

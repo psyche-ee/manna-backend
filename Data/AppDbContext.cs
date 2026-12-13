@@ -29,6 +29,8 @@ public class AppDbContext : DbContext
             entity.HasIndex(u => u.Email).IsUnique();
             entity.Property(u => u.Email).IsRequired().HasMaxLength(320);
             entity.Property(u => u.FullName).IsRequired().HasMaxLength(200);
+            entity.Property(u => u.ActivationTokenHash).HasMaxLength(128);
+            entity.HasIndex(u => u.ActivationTokenHash).IsUnique();
         });
 
         modelBuilder.Entity<Project>(entity =>

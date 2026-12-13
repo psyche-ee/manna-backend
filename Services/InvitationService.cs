@@ -1,6 +1,4 @@
 using System.Net.Mail;
-using System.Security.Cryptography;
-using System.Text;
 using manna_backend.Data;
 using manna_backend.DTOs;
 using manna_backend.Entities;
@@ -85,7 +83,7 @@ public class InvitationService : IInvitationService
         if (hasPending)
             throw new ConflictException("A pending invitation already exists for this email address.");
 
-        var rawToken = GenerateToken();
+        var rawToken = SecureToken.Create();
         var expiresDays = int.TryParse(_configuration["Invitations:ExpiresDays"], out var days) && days > 0 ? days : 7;
         var expiresAt = now.AddDays(expiresDays);
 
@@ -95,7 +93,7 @@ public class InvitationService : IInvitationService
             InvitedById = userId,
             Email = email,
             Role = request.Role,
-            TokenHash = HashToken(rawToken),
+            TokenHash = SecureToken.Hash(rawToken),
             Status = InvitationStatus.Pending,
             ExpiresAt = expiresAt,
             CreatedAt = now,
@@ -225,7 +223,7 @@ public class InvitationService : IInvitationService
 
     public async Task<InvitationPreviewDto> PreviewAsync(string token)
     {
-        var hash = HashToken(NormalizeToken(token));
+        var hash = SecureToken.Hash(NormalizeToken(token));
         var invitation = await _db.ProjectInvitations
             .Include(i => i.Project)
             .Include(i => i.InvitedBy)
@@ -255,7 +253,7 @@ public class InvitationService : IInvitationService
 
     public async Task<AcceptedInvitationDto> AcceptAsync(string token, Guid userId)
     {
-        var hash = HashToken(NormalizeToken(token));
+        var hash = SecureToken.Hash(NormalizeToken(token));
         var now = DateTime.UtcNow;
 
         var invitation = await _db.ProjectInvitations
@@ -387,19 +385,5 @@ public class InvitationService : IInvitationService
         {
             throw new ValidationFailedException("Enter a valid email address.");
         }
-    }
-
-    private static string GenerateToken()
-    {
-        var bytes = RandomNumberGenerator.GetBytes(32);
-        return Convert.ToBase64String(bytes)
-            .Replace('+', '-')
-            .Replace('/', '_')
-            .TrimEnd('=');
-    }
-
-    private static string HashToken(string token)
-    {
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
     }
 }

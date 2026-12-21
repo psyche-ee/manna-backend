@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="manna-backend.Tests/manna-backend.Tests.csproj" />
+  <Project Path="manna-backend/manna-backend.csproj" />
+</Solution>

@@ -180,6 +180,7 @@ app.UseAuthorization();
 
 app.MapGet("/", () => Results.Ok(new { name = "ManNa API", status = "ok" }));
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+app.MapGet("/api/ping", () => Results.Ok(new { status = "ok", utc = DateTime.UtcNow }));
 app.MapControllers();
 
 app.Run();

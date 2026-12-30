@@ -234,6 +234,51 @@ namespace manna_backend.Migrations
                         });
                 });
 
+            modelBuilder.Entity("manna_backend.Entities.RecurringTaskRule", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("EndsAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Frequency")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<int>("Interval")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<int?>("MaxOccurrences")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("OccurrencesCreated")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("TaskItemId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IsActive");
+
+                    b.HasIndex("TaskItemId")
+                        .IsUnique();
+
+                    b.ToTable("RecurringTaskRules", t =>
+                        {
+                            t.HasCheckConstraint("CK_RecurringTaskRules_Frequency", "\"Frequency\" IN ('Daily', 'Weekly', 'Monthly')");
+                        });
+                });
+
             modelBuilder.Entity("manna_backend.Entities.TaskAssignment", b =>
                 {
                     b.Property<Guid>("Id")
@@ -286,6 +331,78 @@ namespace manna_backend.Migrations
                         });
                 });
 
+            modelBuilder.Entity("manna_backend.Entities.TaskAttachment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("FilePath")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<long>("FileSizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("TaskItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UploadedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TaskItemId");
+
+                    b.HasIndex("UploadedByUserId");
+
+                    b.ToTable("TaskAttachments");
+                });
+
+            modelBuilder.Entity("manna_backend.Entities.TaskChecklistItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsCompleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("TaskItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TaskItemId");
+
+                    b.ToTable("TaskChecklistItems");
+                });
+
             modelBuilder.Entity("manna_backend.Entities.TaskComment", b =>
                 {
                     b.Property<Guid>("Id")
@@ -315,11 +432,44 @@ namespace manna_backend.Migrations
                     b.ToTable("TaskComments");
                 });
 
+            modelBuilder.Entity("manna_backend.Entities.TaskDependency", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("DependsOnTaskId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TaskItemId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DependsOnTaskId");
+
+                    b.HasIndex("TaskItemId");
+
+                    b.HasIndex("TaskItemId", "DependsOnTaskId")
+                        .IsUnique();
+
+                    b.ToTable("TaskDependencies", t =>
+                        {
+                            t.HasCheckConstraint("CK_TaskDependencies_NoSelfDependency", "\"TaskItemId\" <> \"DependsOnTaskId\"");
+                        });
+                });
+
             modelBuilder.Entity("manna_backend.Entities.TaskItem", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ArchivedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTime?>("CompletedAt")
                         .HasColumnType("timestamp with time zone");
@@ -336,6 +486,20 @@ namespace manna_backend.Migrations
 
                     b.Property<DateTime?>("DueDate")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("EstimatedEffort")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsArchived")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("ParentTaskId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Priority")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
 
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uuid");
@@ -357,12 +521,72 @@ namespace manna_backend.Migrations
 
                     b.HasIndex("CreatedByUserId");
 
+                    b.HasIndex("IsArchived");
+
+                    b.HasIndex("ParentTaskId");
+
                     b.HasIndex("ProjectId");
 
                     b.ToTable("Tasks", t =>
                         {
+                            t.HasCheckConstraint("CK_Tasks_Priority", "\"Priority\" IN ('Low', 'Medium', 'High', 'Urgent')");
+
                             t.HasCheckConstraint("CK_Tasks_Status", "\"Status\" IN ('Pending', 'InProgress', 'ForReview', 'Blocked', 'Completed', 'Cancelled')");
                         });
+                });
+
+            modelBuilder.Entity("manna_backend.Entities.TaskLabel", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Color")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectId");
+
+                    b.ToTable("TaskLabels", t =>
+                        {
+                            t.HasCheckConstraint("CK_TaskLabels_Color", "\"Color\" ~ '^#[0-9A-Fa-f]{6}$'");
+                        });
+                });
+
+            modelBuilder.Entity("manna_backend.Entities.TaskLabelAssignment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("LabelId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TaskItemId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LabelId");
+
+                    b.HasIndex("TaskItemId", "LabelId")
+                        .IsUnique();
+
+                    b.ToTable("TaskLabelAssignments");
                 });
 
             modelBuilder.Entity("manna_backend.Entities.TaskStatusHistory", b =>
@@ -397,6 +621,71 @@ namespace manna_backend.Migrations
                     b.HasIndex("TaskItemId");
 
                     b.ToTable("TaskStatusHistories");
+                });
+
+            modelBuilder.Entity("manna_backend.Entities.TaskTemplate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<int?>("EstimatedEffort")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Priority")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("ProjectId");
+
+                    b.ToTable("TaskTemplates");
+                });
+
+            modelBuilder.Entity("manna_backend.Entities.TaskWatcher", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("TaskItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("TaskItemId", "UserId")
+                        .IsUnique();
+
+                    b.ToTable("TaskWatchers");
                 });
 
             modelBuilder.Entity("manna_backend.Entities.User", b =>
@@ -552,6 +841,17 @@ namespace manna_backend.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("manna_backend.Entities.RecurringTaskRule", b =>
+                {
+                    b.HasOne("manna_backend.Entities.TaskItem", "TaskItem")
+                        .WithOne()
+                        .HasForeignKey("manna_backend.Entities.RecurringTaskRule", "TaskItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("TaskItem");
+                });
+
             modelBuilder.Entity("manna_backend.Entities.TaskAssignment", b =>
                 {
                     b.HasOne("manna_backend.Entities.User", "AssignedBy")
@@ -578,6 +878,36 @@ namespace manna_backend.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("manna_backend.Entities.TaskAttachment", b =>
+                {
+                    b.HasOne("manna_backend.Entities.TaskItem", "TaskItem")
+                        .WithMany("Attachments")
+                        .HasForeignKey("TaskItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("manna_backend.Entities.User", "UploadedBy")
+                        .WithMany("TaskAttachments")
+                        .HasForeignKey("UploadedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("TaskItem");
+
+                    b.Navigation("UploadedBy");
+                });
+
+            modelBuilder.Entity("manna_backend.Entities.TaskChecklistItem", b =>
+                {
+                    b.HasOne("manna_backend.Entities.TaskItem", "TaskItem")
+                        .WithMany("ChecklistItems")
+                        .HasForeignKey("TaskItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("TaskItem");
+                });
+
             modelBuilder.Entity("manna_backend.Entities.TaskComment", b =>
                 {
                     b.HasOne("manna_backend.Entities.TaskItem", "TaskItem")
@@ -597,12 +927,36 @@ namespace manna_backend.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("manna_backend.Entities.TaskDependency", b =>
+                {
+                    b.HasOne("manna_backend.Entities.TaskItem", "DependsOnTask")
+                        .WithMany("DependedOnBy")
+                        .HasForeignKey("DependsOnTaskId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("manna_backend.Entities.TaskItem", "TaskItem")
+                        .WithMany("Dependencies")
+                        .HasForeignKey("TaskItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("DependsOnTask");
+
+                    b.Navigation("TaskItem");
+                });
+
             modelBuilder.Entity("manna_backend.Entities.TaskItem", b =>
                 {
                     b.HasOne("manna_backend.Entities.User", "CreatedByUser")
                         .WithMany()
                         .HasForeignKey("CreatedByUserId")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("manna_backend.Entities.TaskItem", "ParentTask")
+                        .WithMany("ChildTasks")
+                        .HasForeignKey("ParentTaskId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("manna_backend.Entities.Project", "Project")
                         .WithMany("Tasks")
@@ -612,7 +966,39 @@ namespace manna_backend.Migrations
 
                     b.Navigation("CreatedByUser");
 
+                    b.Navigation("ParentTask");
+
                     b.Navigation("Project");
+                });
+
+            modelBuilder.Entity("manna_backend.Entities.TaskLabel", b =>
+                {
+                    b.HasOne("manna_backend.Entities.Project", "Project")
+                        .WithMany("Labels")
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Project");
+                });
+
+            modelBuilder.Entity("manna_backend.Entities.TaskLabelAssignment", b =>
+                {
+                    b.HasOne("manna_backend.Entities.TaskLabel", "Label")
+                        .WithMany("TaskAssignments")
+                        .HasForeignKey("LabelId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("manna_backend.Entities.TaskItem", "TaskItem")
+                        .WithMany("LabelAssignments")
+                        .HasForeignKey("TaskItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Label");
+
+                    b.Navigation("TaskItem");
                 });
 
             modelBuilder.Entity("manna_backend.Entities.TaskStatusHistory", b =>
@@ -633,24 +1019,85 @@ namespace manna_backend.Migrations
                     b.Navigation("TaskItem");
                 });
 
+            modelBuilder.Entity("manna_backend.Entities.TaskTemplate", b =>
+                {
+                    b.HasOne("manna_backend.Entities.User", "CreatedByUser")
+                        .WithMany("TaskTemplates")
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("manna_backend.Entities.Project", "Project")
+                        .WithMany("Templates")
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CreatedByUser");
+
+                    b.Navigation("Project");
+                });
+
+            modelBuilder.Entity("manna_backend.Entities.TaskWatcher", b =>
+                {
+                    b.HasOne("manna_backend.Entities.TaskItem", "TaskItem")
+                        .WithMany("Watchers")
+                        .HasForeignKey("TaskItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("manna_backend.Entities.User", "User")
+                        .WithMany("TaskWatchers")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("TaskItem");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("manna_backend.Entities.Project", b =>
                 {
                     b.Navigation("ActivityLogs");
 
                     b.Navigation("Invitations");
 
+                    b.Navigation("Labels");
+
                     b.Navigation("Members");
 
                     b.Navigation("Tasks");
+
+                    b.Navigation("Templates");
                 });
 
             modelBuilder.Entity("manna_backend.Entities.TaskItem", b =>
                 {
                     b.Navigation("Assignments");
 
+                    b.Navigation("Attachments");
+
+                    b.Navigation("ChecklistItems");
+
+                    b.Navigation("ChildTasks");
+
                     b.Navigation("Comments");
 
+                    b.Navigation("DependedOnBy");
+
+                    b.Navigation("Dependencies");
+
+                    b.Navigation("LabelAssignments");
+
                     b.Navigation("StatusHistory");
+
+                    b.Navigation("Watchers");
+                });
+
+            modelBuilder.Entity("manna_backend.Entities.TaskLabel", b =>
+                {
+                    b.Navigation("TaskAssignments");
                 });
 
             modelBuilder.Entity("manna_backend.Entities.User", b =>
@@ -667,7 +1114,13 @@ namespace manna_backend.Migrations
 
                     b.Navigation("TaskAssignments");
 
+                    b.Navigation("TaskAttachments");
+
                     b.Navigation("TaskComments");
+
+                    b.Navigation("TaskTemplates");
+
+                    b.Navigation("TaskWatchers");
                 });
 #pragma warning restore 612, 618
         }

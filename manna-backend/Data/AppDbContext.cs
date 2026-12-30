@@ -1,4 +1,5 @@
 using manna_backend.Entities;
+using manna_backend.Enums;
 using Microsoft.EntityFrameworkCore;
 
 namespace manna_backend.Data;
@@ -19,6 +20,14 @@ public class AppDbContext : DbContext
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<ActivityLog> ActivityLogs => Set<ActivityLog>();
     public DbSet<TaskStatusHistory> TaskStatusHistories => Set<TaskStatusHistory>();
+    public DbSet<TaskLabel> TaskLabels => Set<TaskLabel>();
+    public DbSet<TaskLabelAssignment> TaskLabelAssignments => Set<TaskLabelAssignment>();
+    public DbSet<TaskChecklistItem> TaskChecklistItems => Set<TaskChecklistItem>();
+    public DbSet<TaskDependency> TaskDependencies => Set<TaskDependency>();
+    public DbSet<TaskWatcher> TaskWatchers => Set<TaskWatcher>();
+    public DbSet<TaskAttachment> TaskAttachments => Set<TaskAttachment>();
+    public DbSet<TaskTemplate> TaskTemplates => Set<TaskTemplate>();
+    public DbSet<RecurringTaskRule> RecurringTaskRules => Set<RecurringTaskRule>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -119,8 +128,14 @@ public class AppDbContext : DbContext
                 .HasConversion<string>()
                 .HasMaxLength(20)
                 .IsRequired();
+            entity.Property(t => t.Priority)
+                .HasConversion<string>()
+                .HasMaxLength(20)
+                .IsRequired();
 
             entity.HasIndex(t => t.ProjectId);
+            entity.HasIndex(t => t.IsArchived);
+            entity.HasIndex(t => t.ParentTaskId);
 
             entity.HasOne(t => t.Project)
                 .WithMany(p => p.Tasks)
@@ -132,9 +147,18 @@ public class AppDbContext : DbContext
                 .HasForeignKey(t => t.CreatedByUserId)
                 .OnDelete(DeleteBehavior.SetNull);
 
+            entity.HasOne(t => t.ParentTask)
+                .WithMany(t => t.ChildTasks)
+                .HasForeignKey(t => t.ParentTaskId)
+                .OnDelete(DeleteBehavior.Restrict);
+
             entity.ToTable(t => t.HasCheckConstraint(
                 "CK_Tasks_Status",
                 "\"Status\" IN ('Pending', 'InProgress', 'ForReview', 'Blocked', 'Completed', 'Cancelled')"));
+
+            entity.ToTable(t => t.HasCheckConstraint(
+                "CK_Tasks_Priority",
+                "\"Priority\" IN ('Low', 'Medium', 'High', 'Urgent')"));
         });
 
         modelBuilder.Entity<TaskAssignment>(entity =>
@@ -207,6 +231,149 @@ public class AppDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(h => h.ChangedByUserId)
                 .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<TaskLabel>(entity =>
+        {
+            entity.Property(l => l.Name).IsRequired().HasMaxLength(100);
+            entity.Property(l => l.Color).IsRequired().HasMaxLength(20);
+
+            entity.HasIndex(l => l.ProjectId);
+
+            entity.HasOne(l => l.Project)
+                .WithMany(p => p.Labels)
+                .HasForeignKey(l => l.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.ToTable(t => t.HasCheckConstraint(
+                "CK_TaskLabels_Color",
+                "\"Color\" ~ '^#[0-9A-Fa-f]{6}$'"));
+        });
+
+        modelBuilder.Entity<TaskLabelAssignment>(entity =>
+        {
+            entity.HasIndex(e => new { e.TaskItemId, e.LabelId }).IsUnique();
+
+            entity.HasOne(e => e.TaskItem)
+                .WithMany(t => t.LabelAssignments)
+                .HasForeignKey(e => e.TaskItemId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.Label)
+                .WithMany(l => l.TaskAssignments)
+                .HasForeignKey(e => e.LabelId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<TaskChecklistItem>(entity =>
+        {
+            entity.Property(c => c.Title).IsRequired().HasMaxLength(500);
+
+            entity.HasIndex(c => c.TaskItemId);
+
+            entity.HasOne(c => c.TaskItem)
+                .WithMany(t => t.ChecklistItems)
+                .HasForeignKey(c => c.TaskItemId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<TaskDependency>(entity =>
+        {
+            entity.HasIndex(d => d.TaskItemId);
+            entity.HasIndex(d => d.DependsOnTaskId);
+            entity.HasIndex(d => new { d.TaskItemId, d.DependsOnTaskId }).IsUnique();
+
+            entity.HasOne(d => d.TaskItem)
+                .WithMany(t => t.Dependencies)
+                .HasForeignKey(d => d.TaskItemId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(d => d.DependsOnTask)
+                .WithMany(t => t.DependedOnBy)
+                .HasForeignKey(d => d.DependsOnTaskId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.ToTable(t => t.HasCheckConstraint(
+                "CK_TaskDependencies_NoSelfDependency",
+                "\"TaskItemId\" <> \"DependsOnTaskId\""));
+        });
+
+        modelBuilder.Entity<TaskWatcher>(entity =>
+        {
+            entity.HasIndex(w => new { w.TaskItemId, w.UserId }).IsUnique();
+            entity.HasIndex(w => w.UserId);
+
+            entity.HasOne(w => w.TaskItem)
+                .WithMany(t => t.Watchers)
+                .HasForeignKey(w => w.TaskItemId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(w => w.User)
+                .WithMany(u => u.TaskWatchers)
+                .HasForeignKey(w => w.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<TaskAttachment>(entity =>
+        {
+            entity.Property(a => a.FileName).IsRequired().HasMaxLength(500);
+            entity.Property(a => a.ContentType).IsRequired().HasMaxLength(200);
+            entity.Property(a => a.FilePath).IsRequired().HasMaxLength(1000);
+
+            entity.HasIndex(a => a.TaskItemId);
+            entity.HasIndex(a => a.UploadedByUserId);
+
+            entity.HasOne(a => a.TaskItem)
+                .WithMany(t => t.Attachments)
+                .HasForeignKey(a => a.TaskItemId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(a => a.UploadedBy)
+                .WithMany(u => u.TaskAttachments)
+                .HasForeignKey(a => a.UploadedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<TaskTemplate>(entity =>
+        {
+            entity.Property(t => t.Title).IsRequired().HasMaxLength(300);
+            entity.Property(t => t.Description).HasMaxLength(4000);
+            entity.Property(t => t.Priority)
+                .HasConversion<string>()
+                .HasMaxLength(20);
+
+            entity.HasIndex(t => t.ProjectId);
+            entity.HasIndex(t => t.CreatedByUserId);
+
+            entity.HasOne(t => t.Project)
+                .WithMany(p => p.Templates)
+                .HasForeignKey(t => t.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(t => t.CreatedByUser)
+                .WithMany(u => u.TaskTemplates)
+                .HasForeignKey(t => t.CreatedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<RecurringTaskRule>(entity =>
+        {
+            entity.Property(r => r.Frequency)
+                .HasConversion<string>()
+                .HasMaxLength(20)
+                .IsRequired();
+
+            entity.HasIndex(r => r.TaskItemId).IsUnique();
+            entity.HasIndex(r => r.IsActive);
+
+            entity.HasOne(r => r.TaskItem)
+                .WithOne()
+                .HasForeignKey<RecurringTaskRule>(r => r.TaskItemId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.ToTable(t => t.HasCheckConstraint(
+                "CK_RecurringTaskRules_Frequency",
+                "\"Frequency\" IN ('Daily', 'Weekly', 'Monthly')"));
         });
 
         modelBuilder.Entity<Notification>(entity =>

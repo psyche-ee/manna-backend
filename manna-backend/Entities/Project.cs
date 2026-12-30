@@ -18,5 +18,7 @@ public class Project
     public ICollection<ProjectMember> Members { get; set; } = new List<ProjectMember>();
     public ICollection<ProjectInvitation> Invitations { get; set; } = new List<ProjectInvitation>();
     public ICollection<TaskItem> Tasks { get; set; } = new List<TaskItem>();
+    public ICollection<TaskLabel> Labels { get; set; } = new List<TaskLabel>();
+    public ICollection<TaskTemplate> Templates { get; set; } = new List<TaskTemplate>();
     public ICollection<ActivityLog> ActivityLogs { get; set; } = new List<ActivityLog>();
 }

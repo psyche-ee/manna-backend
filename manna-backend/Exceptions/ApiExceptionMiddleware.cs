@@ -70,5 +70,22 @@ public class ApiExceptionMiddleware
                 Instance = context.Request.Path
             });
         }
+        catch (Exception ex)
+        {
+            if (context.Response.HasStarted)
+                throw;
+
+            _logger.LogError(ex, "Unhandled exception for {Method} {Path}", context.Request.Method, context.Request.Path);
+            context.Response.Clear();
+            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+            context.Response.ContentType = "application/problem+json";
+            await context.Response.WriteAsJsonAsync(new ProblemDetails
+            {
+                Status = StatusCodes.Status500InternalServerError,
+                Title = "Internal Server Error",
+                Detail = "An unexpected error occurred.",
+                Instance = context.Request.Path
+            });
+        }
     }
 }

@@ -25,4 +25,7 @@ public class User
     public ICollection<TaskComment> TaskComments { get; set; } = new List<TaskComment>();
     public ICollection<Notification> Notifications { get; set; } = new List<Notification>();
     public ICollection<ActivityLog> ActivityLogs { get; set; } = new List<ActivityLog>();
+    public ICollection<TaskWatcher> TaskWatchers { get; set; } = new List<TaskWatcher>();
+    public ICollection<TaskAttachment> TaskAttachments { get; set; } = new List<TaskAttachment>();
+    public ICollection<TaskTemplate> TaskTemplates { get; set; } = new List<TaskTemplate>();
 }

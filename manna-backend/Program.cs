@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authentication.OAuth.Claims;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -122,6 +123,14 @@ builder.Services.AddScoped<IProjectService, ProjectService>();
 builder.Services.AddScoped<IInvitationService, InvitationService>();
 builder.Services.AddScoped<ITaskService, TaskService>();
 builder.Services.AddScoped<INotificationService, NotificationService>();
+builder.Services.AddScoped<ITaskLabelService, TaskLabelService>();
+builder.Services.AddScoped<ITaskChecklistService, TaskChecklistService>();
+builder.Services.AddScoped<ITaskDependencyService, TaskDependencyService>();
+builder.Services.AddScoped<ITaskWatcherService, TaskWatcherService>();
+builder.Services.AddScoped<ITaskAttachmentService, TaskAttachmentService>();
+builder.Services.AddScoped<ITaskTemplateService, TaskTemplateService>();
+builder.Services.AddScoped<IRecurringTaskService, RecurringTaskService>();
+builder.Services.AddHostedService<RecurringTaskBackgroundService>();
 
 if (emailSettings.UsesMailjet)
 {
@@ -180,6 +189,7 @@ app.UseAuthorization();
 
 app.MapGet("/", () => Results.Ok(new { name = "ManNa API", status = "ok" }));
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+app.MapGet("/ping", () => Results.Ok(new { status = "ok", utc = DateTime.UtcNow }));
 app.MapGet("/api/ping", () => Results.Ok(new { status = "ok", utc = DateTime.UtcNow }));
 app.MapControllers();
 
@@ -247,4 +257,36 @@ static string NormalizeConnectionString(string connectionString)
     }
 
     return string.Join(';', parts);
+}
+
+public class RecurringTaskBackgroundService : BackgroundService
+{
+    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly ILogger<RecurringTaskBackgroundService> _logger;
+
+    public RecurringTaskBackgroundService(IServiceScopeFactory scopeFactory, ILogger<RecurringTaskBackgroundService> logger)
+    {
+        _scopeFactory = scopeFactory;
+        _logger = logger;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        // Process recurring task occurrences every minute.
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var recurringTaskService = scope.ServiceProvider.GetRequiredService<IRecurringTaskService>();
+                await recurringTaskService.ProcessDueOccurrencesAsync();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error processing recurring task occurrences.");
+            }
+
+            await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
+        }
+    }
 }

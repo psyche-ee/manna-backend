@@ -42,7 +42,7 @@ namespace manna_backend.Migrations
                 type: "character varying(20)",
                 maxLength: 20,
                 nullable: false,
-                defaultValue: "");
+                defaultValue: "Medium");
 
             migrationBuilder.CreateTable(
                 name: "RecurringTaskRules",
@@ -261,6 +261,9 @@ namespace manna_backend.Migrations
                 name: "IX_Tasks_ParentTaskId",
                 table: "Tasks",
                 column: "ParentTaskId");
+
+            migrationBuilder.Sql(
+                "UPDATE \"Tasks\" SET \"Priority\" = 'Medium' WHERE \"Priority\" = '' OR \"Priority\" IS NULL;");
 
             migrationBuilder.AddCheckConstraint(
                 name: "CK_Tasks_Priority",
